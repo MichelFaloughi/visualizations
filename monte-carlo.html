@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Monte Carlo Estimation of Pi — CIS 5200</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#f8f8f6;--bg2:#fff;--fg:#1a1a1a;--fg2:#666;--border:#e0e0dc;--canvas-bg:#fff}
+.dark{--bg:#1a1a1a;--bg2:#222;--fg:#e0e0e0;--fg2:#999;--border:#333;--canvas-bg:#222}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--fg);display:flex;justify-content:center;padding:2rem 1rem}
+.container{max-width:700px;width:100%}
+h1{font-size:20px;font-weight:500;margin-bottom:4px}
+.subtitle{font-size:14px;color:var(--fg2);margin-bottom:1.5rem}
+.controls{display:flex;align-items:center;gap:10px;margin-bottom:1rem;flex-wrap:wrap}
+button{padding:6px 18px;font-size:14px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);cursor:pointer;font-family:inherit}
+button:hover{opacity:0.8}button:active{transform:scale(0.98)}
+canvas{width:100%;border-radius:10px;border:1px solid var(--border)}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:1rem}
+.stat{background:var(--bg2);border-radius:8px;padding:0.75rem 1rem;border:1px solid var(--border)}
+.stat-label{font-size:12px;color:var(--fg2);margin-bottom:2px}
+.stat-value{font-size:20px;font-weight:500}
+.info{margin-top:1.5rem;font-size:14px;color:var(--fg2);line-height:1.7}
+.back{font-size:13px;color:var(--fg2);text-decoration:none;display:inline-block;margin-bottom:1rem}
+.back:hover{color:var(--fg)}
+.toggle{position:fixed;top:1rem;right:1rem;padding:6px 14px;font-size:13px}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="document.documentElement.classList.toggle('dark');localStorage.setItem('theme',document.documentElement.classList.contains('dark')?'dark':'light');redrawAll()">Light / Dark</button>
+<div class="container">
+<a class="back" href="index.html">← All visualizations</a>
+<h1>Monte Carlo estimation of pi</h1>
+<p class="subtitle">CIS 5200: Machine Learning — Spring 2026</p>
+<div class="controls">
+<button id="add-btn">+ 100 samples</button>
+<button id="run-btn">Auto-run</button>
+<button id="reset-btn">Reset</button>
+</div>
+<canvas id="cv" width="500" height="500"></canvas>
+<div class="stats">
+<div class="stat"><div class="stat-label">Samples</div><div class="stat-value" id="n-val">0</div></div>
+<div class="stat"><div class="stat-label">Estimate of pi</div><div class="stat-value" id="pi-val">—</div></div>
+<div class="stat"><div class="stat-label">Error</div><div class="stat-value" id="err-val">—</div></div>
+</div>
+<p class="info">Points are drawn uniformly in the unit square. Blue points fall inside the quarter circle (x² + y² ≤ 1), red points fall outside. The fraction inside, times 4, estimates pi. The error decreases as O(B<sup>-1/2</sup>).</p>
+</div>
+<script>
+if(localStorage.getItem('theme')==='dark'||(localStorage.getItem('theme')!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');
+
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const S=500,pad=40;
+let points=[],autoId=null;
+
+function tx(x){return pad+x*(S-2*pad)}
+function ty(y){return S-pad-y*(S-2*pad)}
+
+function redrawAll(){
+  let bg=getComputedStyle(document.documentElement).getPropertyValue('--canvas-bg').trim();
+  let fg2=getComputedStyle(document.documentElement).getPropertyValue('--fg2').trim()||'#666';
+  ctx.fillStyle=bg;ctx.fillRect(0,0,S,S);
+  ctx.strokeStyle=fg2;ctx.lineWidth=1;ctx.globalAlpha=0.3;
+  ctx.strokeRect(tx(0),ty(1),tx(1)-tx(0),ty(0)-ty(1));
+  ctx.beginPath();ctx.arc(tx(0),ty(0),(S-2*pad),1.5*Math.PI,2*Math.PI);ctx.stroke();
+  ctx.globalAlpha=1;
+  ctx.fillStyle=fg2;ctx.font='12px -apple-system,sans-serif';
+  ctx.textAlign='center';ctx.fillText('0',tx(0),ty(0)+16);ctx.fillText('1',tx(1),ty(0)+16);
+  ctx.textAlign='right';ctx.fillText('1',tx(0)-8,ty(1)+4);
+  for(let p of points){
+    ctx.beginPath();ctx.arc(tx(p[0]),ty(p[1]),2,0,2*Math.PI);
+    ctx.fillStyle=p[2]?'#185FA5':'#A32D2D';ctx.globalAlpha=0.6;ctx.fill()
+  }
+  ctx.globalAlpha=1;updateStats();
+}
+
+function addSamples(n){
+  for(let i=0;i<n;i++){
+    let x=Math.random(),y=Math.random(),inside=x*x+y*y<=1;
+    points.push([x,y,inside]);
+    ctx.beginPath();ctx.arc(tx(x),ty(y),2,0,2*Math.PI);
+    ctx.fillStyle=inside?'#185FA5':'#A32D2D';ctx.globalAlpha=0.6;ctx.fill();ctx.globalAlpha=1;
+  }
+  updateStats();
+}
+
+function updateStats(){
+  let n=points.length;
+  document.getElementById('n-val').textContent=n;
+  if(n===0){document.getElementById('pi-val').textContent='—';document.getElementById('err-val').textContent='—';return}
+  let inside=points.filter(p=>p[2]).length;
+  let est=4*inside/n;
+  document.getElementById('pi-val').textContent=est.toFixed(4);
+  document.getElementById('err-val').textContent=Math.abs(est-Math.PI).toFixed(4);
+}
+
+function reset(){
+  if(autoId){clearInterval(autoId);autoId=null;document.getElementById('run-btn').textContent='Auto-run'}
+  points=[];redrawAll();
+}
+
+document.getElementById('add-btn').onclick=()=>addSamples(100);
+document.getElementById('reset-btn').onclick=reset;
+document.getElementById('run-btn').onclick=function(){
+  if(autoId){clearInterval(autoId);autoId=null;this.textContent='Auto-run';return}
+  this.textContent='Stop';
+  autoId=setInterval(()=>{addSamples(50);if(points.length>=10000){clearInterval(autoId);autoId=null;document.getElementById('run-btn').textContent='Auto-run'}},50);
+};
+redrawAll();
+</script>
+</body>
+</html>

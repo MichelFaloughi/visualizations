@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rejection Sampling — CIS 5200</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#f8f8f6;--bg2:#fff;--fg:#1a1a1a;--fg2:#666;--border:#e0e0dc;--canvas-bg:#fff}
+.dark{--bg:#1a1a1a;--bg2:#222;--fg:#e0e0e0;--fg2:#999;--border:#333;--canvas-bg:#222}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--fg);display:flex;justify-content:center;padding:2rem 1rem}
+.container{max-width:700px;width:100%}
+h1{font-size:20px;font-weight:500;margin-bottom:4px}
+.subtitle{font-size:14px;color:var(--fg2);margin-bottom:1.5rem}
+.controls{display:flex;align-items:center;gap:10px;margin-bottom:1rem;flex-wrap:wrap}
+button{padding:6px 18px;font-size:14px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);cursor:pointer;font-family:inherit}
+button:hover{opacity:0.8}button:active{transform:scale(0.98)}
+canvas{width:100%;border-radius:10px;border:1px solid var(--border)}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:1rem}
+.stat{background:var(--bg2);border-radius:8px;padding:0.75rem 1rem;border:1px solid var(--border)}
+.stat-label{font-size:12px;color:var(--fg2);margin-bottom:2px}
+.stat-value{font-size:20px;font-weight:500}
+.info{margin-top:1.5rem;font-size:14px;color:var(--fg2);line-height:1.7}
+.back{font-size:13px;color:var(--fg2);text-decoration:none;display:inline-block;margin-bottom:1rem}
+.back:hover{color:var(--fg)}
+.toggle{position:fixed;top:1rem;right:1rem;padding:6px 14px;font-size:13px}
+.legend{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap}
+.legend-item{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--fg2)}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+.slider-row{display:flex;align-items:center;gap:10px;margin-bottom:1rem}
+.slider-row label{font-size:13px;color:var(--fg2);min-width:30px}
+.slider-row input[type=range]{flex:1}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="document.documentElement.classList.toggle('dark');localStorage.setItem('theme',document.documentElement.classList.contains('dark')?'dark':'light');redrawAll()">Light / Dark</button>
+<div class="container">
+<a class="back" href="index.html">← All visualizations</a>
+<h1>Rejection sampling</h1>
+<p class="subtitle">CIS 5200: Machine Learning — Spring 2026</p>
+<div class="slider-row">
+<label>c =</label>
+<input type="range" id="c-slider" min="1.0" max="3.0" step="0.1" value="1.3">
+<span id="c-val" style="font-size:14px;font-weight:500;min-width:30px;">1.3</span>
+</div>
+<div class="controls">
+<button id="sample-btn">+ 50 samples</button>
+<button id="run-btn">Auto-run</button>
+<button id="reset-btn">Reset</button>
+</div>
+<canvas id="cv" width="640" height="400"></canvas>
+<div class="legend">
+<div class="legend-item"><span class="dot" style="background:#185FA5"></span>Accepted</div>
+<div class="legend-item"><span class="dot" style="background:#A32D2D"></span>Rejected</div>
+<div class="legend-item"><span class="dot" style="background:#534AB7;border-radius:0;height:3px;width:12px"></span>Target p(x)</div>
+<div class="legend-item"><span class="dot" style="background:#D85A30;border-radius:0;height:3px;width:12px"></span>Envelope cq(x)</div>
+</div>
+<div class="stats">
+<div class="stat"><div class="stat-label">Total proposals</div><div class="stat-value" id="n-total">0</div></div>
+<div class="stat"><div class="stat-label">Accepted</div><div class="stat-value" id="n-accept">0</div></div>
+<div class="stat"><div class="stat-label">Acceptance rate</div><div class="stat-value" id="rate-val">—</div></div>
+</div>
+<p class="info">The target p(x) is a bimodal mixture of Gaussians (blue curve). The proposal q(x) is a wider Gaussian, scaled by c to form the envelope cq(x) (orange). We draw s from q, then u uniformly under cq(s). If u falls below p(s), we accept. Increase c to see how a looser envelope wastes more proposals.</p>
+</div>
+<script>
+if(localStorage.getItem('theme')==='dark'||(localStorage.getItem('theme')!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');
+
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=640,H=400,padL=40,padR=20,padT=20,padB=40;
+
+function gauss(x,mu,sig){return Math.exp(-0.5*((x-mu)/sig)**2)/(sig*Math.sqrt(2*Math.PI))}
+function target(x){return 0.4*gauss(x,-1.5,0.7)+0.6*gauss(x,2,0.9)}
+function proposal(x){return gauss(x,0.5,2.2)}
+
+let c=1.3,samples=[],autoId=null;
+
+function getC(){return parseFloat(document.getElementById('c-slider').value)}
+function txC(x){return padL+((x+5)/10)*(W-padL-padR)}
+function tyC(y,maxY){return H-padB-(y/maxY)*(H-padT-padB)}
+
+function redrawAll(){
+  c=getC();
+  let bg=getComputedStyle(document.documentElement).getPropertyValue('--canvas-bg').trim();
+  let fg2=getComputedStyle(document.documentElement).getPropertyValue('--fg2').trim()||'#666';
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  let maxY=0;
+  for(let x=-5;x<=5;x+=0.05)maxY=Math.max(maxY,c*proposal(x),target(x));
+  maxY*=1.1;
+  ctx.strokeStyle=fg2;ctx.globalAlpha=0.2;ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(txC(-5),tyC(0,maxY));ctx.lineTo(txC(5),tyC(0,maxY));ctx.stroke();
+  ctx.globalAlpha=1;
+  ctx.fillStyle=fg2;ctx.font='12px -apple-system,sans-serif';ctx.textAlign='center';
+  for(let v=-4;v<=4;v+=2){ctx.fillText(v,txC(v),tyC(0,maxY)+16)}
+  ctx.beginPath();ctx.lineWidth=2.5;ctx.strokeStyle='#534AB7';
+  for(let x=-5;x<=5;x+=0.03){let px=txC(x),py=tyC(target(x),maxY);x===-5?ctx.moveTo(px,py):ctx.lineTo(px,py)}
+  ctx.stroke();
+  ctx.beginPath();ctx.lineWidth=2;ctx.strokeStyle='#D85A30';ctx.setLineDash([6,4]);
+  for(let x=-5;x<=5;x+=0.03){let px=txC(x),py=tyC(c*proposal(x),maxY);x===-5?ctx.moveTo(px,py):ctx.lineTo(px,py)}
+  ctx.stroke();ctx.setLineDash([]);
+  for(let s of samples){
+    ctx.beginPath();ctx.arc(txC(s[0]),tyC(s[1],maxY),2.5,0,2*Math.PI);
+    ctx.fillStyle=s[2]?'#185FA5':'#A32D2D';ctx.globalAlpha=s[2]?0.7:0.3;ctx.fill()
+  }
+  ctx.globalAlpha=1;
+  document.getElementById('n-total').textContent=samples.length;
+  let acc=samples.filter(s=>s[2]).length;
+  document.getElementById('n-accept').textContent=acc;
+  document.getElementById('rate-val').textContent=samples.length?((acc/samples.length)*100).toFixed(1)+'%':'—';
+}
+
+function addSamples(n){
+  c=getC();
+  for(let i=0;i<n;i++){
+    let s=0.5+2.2*randn();
+    let u=Math.random()*c*proposal(s);
+    let accepted=u<=target(s);
+    samples.push([s,u,accepted]);
+  }
+  redrawAll();
+}
+
+function randn(){let u=0,v=0;while(u===0)u=Math.random();while(v===0)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+
+document.getElementById('c-slider').oninput=function(){document.getElementById('c-val').textContent=this.value;samples=[];redrawAll()};
+document.getElementById('sample-btn').onclick=()=>addSamples(50);
+document.getElementById('reset-btn').onclick=function(){if(autoId){clearInterval(autoId);autoId=null;document.getElementById('run-btn').textContent='Auto-run'}samples=[];redrawAll()};
+document.getElementById('run-btn').onclick=function(){
+  if(autoId){clearInterval(autoId);autoId=null;this.textContent='Auto-run';return}
+  this.textContent='Stop';
+  autoId=setInterval(()=>{addSamples(20);if(samples.length>=2000){clearInterval(autoId);autoId=null;document.getElementById('run-btn').textContent='Auto-run'}},50);
+};
+redrawAll();
+</script>
+</body>
+</html>

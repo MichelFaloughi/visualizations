@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Importance Sampling — CIS 5200</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#f8f8f6;--bg2:#fff;--fg:#1a1a1a;--fg2:#666;--border:#e0e0dc;--canvas-bg:#fff}
+.dark{--bg:#1a1a1a;--bg2:#222;--fg:#e0e0e0;--fg2:#999;--border:#333;--canvas-bg:#222}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--fg);display:flex;justify-content:center;padding:2rem 1rem}
+.container{max-width:700px;width:100%}
+h1{font-size:20px;font-weight:500;margin-bottom:4px}
+.subtitle{font-size:14px;color:var(--fg2);margin-bottom:1.5rem}
+.controls{display:flex;align-items:center;gap:10px;margin-bottom:1rem;flex-wrap:wrap}
+button{padding:6px 18px;font-size:14px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);cursor:pointer;font-family:inherit}
+button:hover{opacity:0.8}button:active{transform:scale(0.98)}
+canvas{width:100%;border-radius:10px;border:1px solid var(--border)}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:1rem}
+.stat{background:var(--bg2);border-radius:8px;padding:0.75rem 1rem;border:1px solid var(--border)}
+.stat-label{font-size:12px;color:var(--fg2);margin-bottom:2px}
+.stat-value{font-size:20px;font-weight:500}
+.info{margin-top:1.5rem;font-size:14px;color:var(--fg2);line-height:1.7}
+.back{font-size:13px;color:var(--fg2);text-decoration:none;display:inline-block;margin-bottom:1rem}
+.back:hover{color:var(--fg)}
+.toggle{position:fixed;top:1rem;right:1rem;padding:6px 14px;font-size:13px}
+.legend{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap}
+.legend-item{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--fg2)}
+.slider-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.slider-row label{font-size:13px;color:var(--fg2);min-width:120px}
+.slider-row input[type=range]{flex:1}
+.slider-row span{font-size:14px;font-weight:500;min-width:40px}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="document.documentElement.classList.toggle('dark');localStorage.setItem('theme',document.documentElement.classList.contains('dark')?'dark':'light');reset()">Light / Dark</button>
+<div class="container">
+<a class="back" href="index.html">← All visualizations</a>
+<h1>Importance sampling</h1>
+<p class="subtitle">CIS 5200: Machine Learning — Spring 2026</p>
+<div class="slider-row">
+<label>Proposal mean</label>
+<input type="range" id="mu-slider" min="-3" max="5" step="0.5" value="0">
+<span id="mu-val">0.0</span>
+</div>
+<div class="slider-row">
+<label>Proposal std dev</label>
+<input type="range" id="sig-slider" min="0.5" max="5" step="0.25" value="2">
+<span id="sig-val">2.0</span>
+</div>
+<div class="controls">
+<button id="sample-btn">+ 100 samples</button>
+<button id="run-btn">Auto-run</button>
+<button id="reset-btn">Reset</button>
+</div>
+<canvas id="cv" width="640" height="360"></canvas>
+<div class="legend">
+<div class="legend-item"><span style="width:12px;height:3px;background:#534AB7;display:inline-block;border-radius:0"></span>Target p(x)</div>
+<div class="legend-item"><span style="width:12px;height:3px;background:#D85A30;display:inline-block;border-radius:0"></span>Proposal q(x)</div>
+<div class="legend-item"><span style="width:12px;height:12px;background:#0F6E56;display:inline-block;border-radius:50%"></span>Samples (size = weight)</div>
+</div>
+<div class="stats">
+<div class="stat"><div class="stat-label">Samples</div><div class="stat-value" id="n-val">0</div></div>
+<div class="stat"><div class="stat-label">IS estimate of E[x]</div><div class="stat-value" id="est-val">—</div></div>
+<div class="stat"><div class="stat-label">True E[x]</div><div class="stat-value" id="true-val">—</div></div>
+</div>
+<div class="stats" style="margin-top:8px">
+<div class="stat"><div class="stat-label">Max weight / min weight</div><div class="stat-value" id="ratio-val">—</div></div>
+<div class="stat"><div class="stat-label">Effective sample size</div><div class="stat-value" id="ess-val">—</div></div>
+<div class="stat"><div class="stat-label">Error</div><div class="stat-value" id="err-val">—</div></div>
+</div>
+<p class="info">We want to estimate E<sub>p</sub>[x] where p(x) is a Gaussian with mean 2 and std 1 (so the true answer is 2). We draw samples from a proposal q(x) and reweight by p(x)/q(x). Move the proposal away from the target to see how the weights blow up and the estimate becomes unreliable. The effective sample size (ESS) measures how many independent samples the weighted set is worth.</p>
+</div>
+<script>
+if(localStorage.getItem('theme')==='dark'||(localStorage.getItem('theme')!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');
+
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=640,H=360,padL=40,padR=20,padT=20,padB=40;
+const pMu=2,pSig=1;
+
+function gauss(x,mu,sig){return Math.exp(-0.5*((x-mu)/sig)**2)/(sig*Math.sqrt(2*Math.PI))}
+function target(x){return gauss(x,pMu,pSig)}
+
+let qMu=0,qSig=2,samples=[],autoId=null;
+function proposal(x){return gauss(x,qMu,qSig)}
+
+function randn(){let u=0,v=0;while(u===0)u=Math.random();while(v===0)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+
+function txC(x){return padL+((x+6)/12)*(W-padL-padR)}
+function tyC(y,maxY){return H-padB-(y/maxY)*(H-padT-padB)}
+
+function redrawAll(){
+  let bg=getComputedStyle(document.documentElement).getPropertyValue('--canvas-bg').trim();
+  let fg2=getComputedStyle(document.documentElement).getPropertyValue('--fg2').trim()||'#666';
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  let maxY=0;
+  for(let x=-6;x<=6;x+=0.05)maxY=Math.max(maxY,target(x),proposal(x));
+  maxY*=1.2;
+  ctx.strokeStyle=fg2;ctx.globalAlpha=0.2;ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(txC(-6),tyC(0,maxY));ctx.lineTo(txC(6),tyC(0,maxY));ctx.stroke();
+  ctx.globalAlpha=1;
+  ctx.fillStyle=fg2;ctx.font='12px -apple-system,sans-serif';ctx.textAlign='center';
+  for(let v=-4;v<=6;v+=2)ctx.fillText(v,txC(v),tyC(0,maxY)+16);
+  ctx.beginPath();ctx.lineWidth=2.5;ctx.strokeStyle='#534AB7';
+  for(let x=-6;x<=6;x+=0.03){let px=txC(x),py=tyC(target(x),maxY);x===-6?ctx.moveTo(px,py):ctx.lineTo(px,py)}ctx.stroke();
+  ctx.beginPath();ctx.lineWidth=2;ctx.strokeStyle='#D85A30';ctx.setLineDash([6,4]);
+  for(let x=-6;x<=6;x+=0.03){let px=txC(x),py=tyC(proposal(x),maxY);x===-6?ctx.moveTo(px,py):ctx.lineTo(px,py)}ctx.stroke();ctx.setLineDash([]);
+
+  if(samples.length>0){
+    let weights=samples.map(s=>target(s)/Math.max(1e-30,proposal(s)));
+    let maxW=Math.max(...weights),minW=Math.min(...weights);
+    for(let i=0;i<samples.length;i++){
+      let r=Math.max(2,Math.min(8,(weights[i]/maxW)*8));
+      ctx.beginPath();ctx.arc(txC(samples[i]),tyC(0,maxY)-8,r,0,2*Math.PI);
+      ctx.fillStyle='#0F6E56';ctx.globalAlpha=0.5;ctx.fill();ctx.globalAlpha=1;
+    }
+    let wSum=weights.reduce((a,b)=>a+b,0);
+    let est=samples.reduce((a,s,i)=>a+s*weights[i],0)/wSum;
+    let w2Sum=weights.reduce((a,w)=>a+w*w,0);
+    let ess=(wSum*wSum)/w2Sum;
+    document.getElementById('n-val').textContent=samples.length;
+    document.getElementById('est-val').textContent=est.toFixed(3);
+    document.getElementById('true-val').textContent=pMu.toFixed(1);
+    document.getElementById('err-val').textContent=Math.abs(est-pMu).toFixed(3);
+    document.getElementById('ratio-val').textContent=minW>1e-20?(maxW/minW).toFixed(1)+'x':'huge';
+    document.getElementById('ess-val').textContent=ess.toFixed(1)+' / '+samples.length;
+  } else {
+    document.getElementById('n-val').textContent='0';
+    document.getElementById('est-val').textContent='—';
+    document.getElementById('true-val').textContent=pMu.toFixed(1);
+    document.getElementById('err-val').textContent='—';
+    document.getElementById('ratio-val').textContent='—';
+    document.getElementById('ess-val').textContent='—';
+  }
+}
+
+function addSamples(n){
+  for(let i=0;i<n;i++)samples.push(qMu+qSig*randn());
+  redrawAll();
+}
+
+function reset(){
+  if(autoId){clearInterval(autoId);autoId=null;document.getElementById('run-btn').textContent='Auto-run'}
+  qMu=parseFloat(document.getElementById('mu-slider').value);
+  qSig=parseFloat(document.getElementById('sig-slider').value);
+  samples=[];redrawAll();
+}
+
+document.getElementById('mu-slider').oninput=function(){document.getElementById('mu-val').textContent=parseFloat(this.value).toFixed(1);reset()};
+document.getElementById('sig-slider').oninput=function(){document.getElementById('sig-val').textContent=parseFloat(this.value).toFixed(1);reset()};
+document.getElementById('sample-btn').onclick=()=>addSamples(100);
+document.getElementById('reset-btn').onclick=reset;
+document.getElementById('run-btn').onclick=function(){
+  if(autoId){clearInterval(autoId);autoId=null;this.textContent='Auto-run';return}
+  this.textContent='Stop';
+  autoId=setInterval(()=>{addSamples(50);if(samples.length>=5000){clearInterval(autoId);autoId=null;document.getElementById('run-btn').textContent='Auto-run'}},50);
+};
+redrawAll();
+</script>
+</body>
+</html>

@@ -3,174 +3,44 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GMM-EM Training Visualization — CIS 5200</title>
+<title>CIS 5200 Visualizations</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8f8f6;color:#1a1a1a;display:flex;justify-content:center;padding:2rem 1rem}
+:root{--bg:#f8f8f6;--bg2:#fff;--fg:#1a1a1a;--fg2:#666;--border:#e0e0dc}
+.dark{--bg:#1a1a1a;--bg2:#222;--fg:#e0e0e0;--fg2:#999;--border:#333}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--fg);display:flex;justify-content:center;padding:2rem 1rem}
 .container{max-width:700px;width:100%}
-h1{font-size:20px;font-weight:500;margin-bottom:4px}
-.subtitle{font-size:14px;color:#666;margin-bottom:1.5rem}
-.controls{display:flex;align-items:center;gap:10px;margin-bottom:1rem;flex-wrap:wrap}
-button{padding:6px 18px;font-size:14px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;font-family:inherit}
-button:hover{background:#f0f0ee}
-button:active{transform:scale(0.98)}
-#status{font-size:13px;color:#666}
-canvas{width:100%;border-radius:10px;border:1px solid #e0e0dc;background:#fff}
-.legend{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap}
-.legend-item{display:flex;align-items:center;gap:6px;font-size:13px;color:#666}
-.dot{width:12px;height:12px;border-radius:50%;display:inline-block}
-.info{margin-top:1.5rem;font-size:14px;color:#555;line-height:1.7}
-@media(prefers-color-scheme:dark){
-body{background:#1a1a1a;color:#e0e0e0}
-button{background:#2a2a2a;border-color:#444;color:#e0e0e0}
-button:hover{background:#333}
-canvas{background:#222;border-color:#333}
-#status,.subtitle,.legend-item,.info{color:#999}
-}
+h1{font-size:22px;font-weight:500;margin-bottom:4px}
+.subtitle{font-size:14px;color:var(--fg2);margin-bottom:2rem}
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:1.25rem;margin-bottom:12px;text-decoration:none;display:block;transition:border-color 0.15s}
+.card:hover{border-color:var(--fg2)}
+.card h2{font-size:16px;font-weight:500;color:var(--fg);margin-bottom:4px}
+.card p{font-size:13px;color:var(--fg2);line-height:1.5}
+.toggle{position:fixed;top:1rem;right:1rem;padding:6px 14px;font-size:13px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);cursor:pointer;font-family:inherit}
 </style>
 </head>
 <body>
+<button class="toggle" onclick="document.documentElement.classList.toggle('dark');localStorage.setItem('theme',document.documentElement.classList.contains('dark')?'dark':'light')">Light / Dark</button>
 <div class="container">
-<h1>GMM-EM training visualization</h1>
-<p class="subtitle">CIS 5200: Machine Learning — Spring 2026</p>
-<div class="controls">
-<button id="step-btn">E-step</button>
-<button id="reset-btn">Reset</button>
-<button id="auto-btn">Auto-run</button>
-<span id="status">Iteration 0 — initialized randomly</span>
+<h1>CIS 5200: Machine Learning</h1>
+<p class="subtitle">Interactive visualizations — Spring 2026</p>
+<a class="card" href="gmm-em.html">
+<h2>GMM-EM training</h2>
+<p>Step through the Expectation-Maximization algorithm on a 2D Gaussian mixture model. Watch cluster assignments and covariance ellipses update in real time.</p>
+</a>
+<a class="card" href="monte-carlo.html">
+<h2>Monte Carlo estimation of pi</h2>
+<p>Estimate pi by sampling uniformly in the unit square and counting points inside the quarter circle. See convergence as sample size grows.</p>
+</a>
+<a class="card" href="rejection-sampling.html">
+<h2>Rejection sampling</h2>
+<p>Visualize accept/reject decisions under a proposal envelope. See how tightness of the bound affects acceptance rate.</p>
+</a>
+<a class="card" href="importance-sampling.html">
+<h2>Importance sampling</h2>
+<p>Compare a target and proposal distribution, see importance weights, and watch how a bad proposal leads to high-variance estimates.</p>
+</a>
 </div>
-<canvas id="cv" width="640" height="420"></canvas>
-<div class="legend">
-<div class="legend-item"><span class="dot" style="background:#534AB7"></span>Cluster 1</div>
-<div class="legend-item"><span class="dot" style="background:#0F6E56"></span>Cluster 2</div>
-<div class="legend-item"><span class="dot" style="background:#D85A30"></span>Cluster 3</div>
-</div>
-<p class="info">Click <strong>E-step</strong> to update soft assignments (responsibilities), then <strong>M-step</strong> to update parameters (means, covariances, mixing weights). Point opacity reflects assignment confidence. Ellipses show 1 and 2 standard deviation contours.</p>
-</div>
-<script>
-const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
-const W=640,H=420,K=3;
-const colors=['#534AB7','#0F6E56','#D85A30'];
-
-function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
-let rng=mulberry32(42);
-function randn(){let u=0,v=0;while(u===0)u=rng();while(v===0)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
-
-const trueMu=[[2,3],[6,6],[7,2]];
-const trueSig=[[[0.8,0.3],[0.3,0.6]],[[1.0,-0.4],[-0.4,0.7]],[[0.5,0.0],[0.0,1.2]]];
-const N=150;
-let data=[];
-
-function sampleMVN(mu,sig){
-  let z1=randn(),z2=randn();
-  let a=Math.sqrt(sig[0][0]);
-  let b=sig[1][0]/a;
-  let c=Math.sqrt(sig[1][1]-b*b);
-  return[mu[0]+a*z1,mu[1]+b*z1+c*z2];
-}
-
-for(let k=0;k<K;k++)for(let i=0;i<N/K;i++)data.push(sampleMVN(trueMu[k],trueSig[k]));
-
-let mu=[],sig=[],pi=[],z=[],iter=0,phase='e',autoId=null;
-
-function init(){
-  iter=0;phase='e';
-  rng=mulberry32(Date.now()&0xffffffff);
-  mu=[[rng()*6+1,rng()*6+1],[rng()*6+1,rng()*6+1],[rng()*6+1,rng()*6+1]];
-  sig=[[[1,0],[0,1]],[[1,0],[0,1]],[[1,0],[0,1]]];
-  pi=[1/K,1/K,1/K];
-  z=data.map(()=>[1/K,1/K,1/K]);
-  document.getElementById('status').textContent='Iteration 0 — initialized randomly';
-  document.getElementById('step-btn').textContent='E-step';
-  draw();
-}
-
-function mvnPdf(x,m,s){
-  let det=s[0][0]*s[1][1]-s[0][1]*s[1][0];
-  if(Math.abs(det)<1e-10)return 1e-10;
-  let inv=[[s[1][1]/det,-s[0][1]/det],[-s[1][0]/det,s[0][0]/det]];
-  let dx=[x[0]-m[0],x[1]-m[1]];
-  let exp=-0.5*(dx[0]*(inv[0][0]*dx[0]+inv[0][1]*dx[1])+dx[1]*(inv[1][0]*dx[0]+inv[1][1]*dx[1]));
-  return Math.exp(exp)/(2*Math.PI*Math.sqrt(Math.abs(det)));
-}
-
-function eStep(){
-  for(let i=0;i<data.length;i++){
-    let tot=0;
-    for(let k=0;k<K;k++){z[i][k]=pi[k]*mvnPdf(data[i],mu[k],sig[k]);tot+=z[i][k];}
-    if(tot<1e-30)tot=1e-30;
-    for(let k=0;k<K;k++)z[i][k]/=tot;
-  }
-}
-
-function mStep(){
-  for(let k=0;k<K;k++){
-    let nk=0;for(let i=0;i<data.length;i++)nk+=z[i][k];
-    if(nk<1e-10)nk=1e-10;
-    pi[k]=nk/data.length;
-    let mx=0,my=0;
-    for(let i=0;i<data.length;i++){mx+=z[i][k]*data[i][0];my+=z[i][k]*data[i][1];}
-    mu[k]=[mx/nk,my/nk];
-    let s00=1e-4,s01=0,s11=1e-4;
-    for(let i=0;i<data.length;i++){
-      let dx=data[i][0]-mu[k][0],dy=data[i][1]-mu[k][1];
-      s00+=z[i][k]*dx*dx;s01+=z[i][k]*dx*dy;s11+=z[i][k]*dy*dy;
-    }
-    sig[k]=[[s00/nk,s01/nk],[s01/nk,s11/nk]];
-  }
-}
-
-function tx(x){return 30+(x/9)*(W-60)}
-function ty(y){return H-30-(y/9)*(H-60)}
-
-function drawEllipse(m,s,color){
-  let a=s[0][0],b=s[0][1],d=s[1][1];
-  let tr=a+d,det=a*d-b*b;
-  let disc=Math.sqrt(Math.max(0,tr*tr/4-det));
-  let l1=tr/2+disc,l2=tr/2-disc;
-  if(l1<=0||l2<=0)return;
-  let angle=Math.abs(b)<1e-10?(a>=d?0:Math.PI/2):Math.atan2(l1-a,b);
-  let scale=(tx(1)-tx(0));
-  for(let sc of[1,2]){
-    let pxRx=Math.sqrt(l1)*sc*scale,pxRy=Math.sqrt(l2)*sc*scale;
-    ctx.save();ctx.translate(tx(m[0]),ty(m[1]));ctx.rotate(-angle);
-    ctx.beginPath();ctx.ellipse(0,0,Math.abs(pxRx),Math.abs(pxRy),0,0,2*Math.PI);
-    ctx.strokeStyle=color;ctx.lineWidth=sc===1?2:1;ctx.globalAlpha=sc===1?0.7:0.3;ctx.stroke();
-    ctx.restore();
-  }
-}
-
-function draw(){
-  ctx.clearRect(0,0,W,H);
-  ctx.globalAlpha=1;
-  for(let k=0;k<K;k++)drawEllipse(mu[k],sig[k],colors[k]);
-  for(let i=0;i<data.length;i++){
-    let best=0;for(let k=1;k<K;k++)if(z[i][k]>z[i][best])best=k;
-    let alpha=Math.max(0.25,z[i][best]);
-    ctx.beginPath();ctx.arc(tx(data[i][0]),ty(data[i][1]),3.5,0,2*Math.PI);
-    ctx.fillStyle=colors[best];ctx.globalAlpha=alpha;ctx.fill();ctx.globalAlpha=1;
-  }
-  for(let k=0;k<K;k++){
-    ctx.beginPath();ctx.arc(tx(mu[k][0]),ty(mu[k][1]),7,0,2*Math.PI);
-    ctx.fillStyle=colors[k];ctx.fill();
-    ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
-  }
-}
-
-function step(){
-  if(phase==='e'){eStep();phase='m';document.getElementById('step-btn').textContent='M-step';document.getElementById('status').textContent='Iteration '+(iter+1)+' — E-step done (responsibilities updated)';}
-  else{mStep();iter++;phase='e';document.getElementById('step-btn').textContent='E-step';document.getElementById('status').textContent='Iteration '+iter+' — M-step done (parameters updated)';}
-  draw();
-}
-
-document.getElementById('step-btn').onclick=step;
-document.getElementById('reset-btn').onclick=function(){if(autoId){clearInterval(autoId);autoId=null;document.getElementById('auto-btn').textContent='Auto-run';}init();};
-document.getElementById('auto-btn').onclick=function(){
-  if(autoId){clearInterval(autoId);autoId=null;this.textContent='Auto-run';return;}
-  this.textContent='Stop';
-  autoId=setInterval(()=>{step();if(iter>=20){clearInterval(autoId);autoId=null;document.getElementById('auto-btn').textContent='Auto-run';}},400);
-};
-init();
-</script>
+<script>if(localStorage.getItem('theme')==='dark'||(localStorage.getItem('theme')!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');</script>
 </body>
 </html>
